@@ -1,0 +1,68 @@
+name: Static analysis and tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ANALYSIS_REPORT: build/static-analysis.md
+      NO_COLOR: "1"
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-analysis.txt
+
+      - name: Start report
+        run: |
+          mkdir -p build
+          printf '# Статический анализ и тесты\n' > "$ANALYSIS_REPORT"
+
+      - name: 1. Black
+        run: bash scripts/record-check.sh "$ANALYSIS_REPORT" Black python -m black --check --diff src tests vulture_whitelist.py
+
+      - name: 2. Flake8
+        run: bash scripts/record-check.sh "$ANALYSIS_REPORT" Flake8 python -m flake8 src --extend-ignore=CCR001
+
+      - name: 3. Cognitive complexity
+        run: bash scripts/record-check.sh "$ANALYSIS_REPORT" "Когнитивная сложность" python -m flake8 src --select=CCR001 --max-cognitive-complexity=7
+
+      - name: 4. Pyrefly
+        run: |
+          bash scripts/record-check.sh "$ANALYSIS_REPORT" Pyrefly \
+            pyrefly check --config pyrefly.toml --python-interpreter-path "$(command -v python)"
+
+      - name: 5. Vulture
+        run: bash scripts/record-check.sh "$ANALYSIS_REPORT" Vulture python -m vulture src vulture_whitelist.py
+
+      - name: 6. Bandit
+        run: bash scripts/record-check.sh "$ANALYSIS_REPORT" Bandit python -m bandit -r src
+
+      - name: 7. Pytest
+        run: bash scripts/record-check.sh "$ANALYSIS_REPORT" Pytest python -m pytest -q
+
+      - name: Publish job summary
+        run: cat "$ANALYSIS_REPORT" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: static-analysis-report
+          path: build/static-analysis.md
+          if-no-files-found: error
